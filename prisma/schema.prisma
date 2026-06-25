@@ -1,0 +1,482 @@
+// ============================================================
+// CoupleSync — Prisma Schema
+// Run `npm run db:push` (quick) or `npm run db:migrate` (versioned)
+// after filling in DATABASE_URL in .env
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------------- Auth / Users ----------------
+
+model User {
+  id              String   @id @default(cuid())
+  name            String?
+  email           String   @unique
+  emailVerified   DateTime?
+  image           String?
+  bio             String?
+  anniversaryDate DateTime?
+  favoriteGenre   String?
+  favoriteArtist  String?
+  isAdmin         Boolean  @default(false)
+  status          PresenceStatus @default(OFFLINE)
+  lastSeenAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  accounts Account[]
+  sessions Session[]
+
+  coupleAsUserA Couple? @relation("UserA")
+  coupleAsUserB Couple? @relation("UserB")
+
+  messages          Message[]
+  reactions         Reaction[]
+  voiceNotes        VoiceNote[]
+  favorites         Favorite[]
+  listeningHistory  ListeningHistory[]
+  notifications     Notification[]      @relation("NotificationRecipient")
+  triggeredNotifs   Notification[]      @relation("NotificationActor")
+  createdRooms      Room[]              @relation("RoomCreator")
+  createdPlaylists  Playlist[]          @relation("PlaylistCreator")
+  memories          Memory[]            @relation("MemoryCreator")
+  voiceSessions     VoiceSessionParticipant[]
+  otpCodes          OtpCode[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  email     String
+  code      String
+  userId    String?
+  expiresAt DateTime
+  consumed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([email, code])
+}
+
+enum PresenceStatus {
+  ONLINE
+  OFFLINE
+  LISTENING
+  IN_ROOM
+  VOICE_ACTIVE
+  IDLE
+  TYPING
+}
+
+// ---------------- Couple Pairing ----------------
+
+model Couple {
+  id              String   @id @default(cuid())
+  userAId         String   @unique
+  userBId         String?  @unique
+  inviteCode      String   @unique
+  coupleName      String?
+  coupleImage     String?
+  anniversaryDate DateTime?
+  pairedAt        DateTime?
+  createdAt       DateTime @default(now())
+
+  userA User  @relation("UserA", fields: [userAId], references: [id])
+  userB User? @relation("UserB", fields: [userBId], references: [id])
+
+  rooms             Room[]
+  messages          Message[]
+  playlists         Playlist[]
+  favorites         Favorite[]
+  sharedFavorites   SharedFavorite[]
+  memories          Memory[]
+  listeningHistory  ListeningHistory[]
+  notifications     Notification[]
+  analytics         Analytics?
+  timelineEvents    TimelineEvent[]
+  voiceSessions     VoiceSession[]
+}
+
+// ---------------- Rooms & Sync ----------------
+
+model Room {
+  id          String     @id @default(cuid())
+  code        String     @unique
+  name        String     @default("Our Room")
+  coupleId    String
+  createdById String
+  isActive    Boolean    @default(true)
+
+  currentSongId  String?
+  currentSong    QueueItem? @relation("CurrentSong", fields: [currentSongId], references: [id])
+  isPlaying      Boolean    @default(false)
+  positionMs     Int        @default(0)
+  loopQueue      Boolean    @default(false)
+  lastSyncedAt   DateTime   @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  couple    Couple   @relation(fields: [coupleId], references: [id])
+  createdBy User     @relation("RoomCreator", fields: [createdById], references: [id])
+
+  queue          QueueItem[] @relation("RoomQueue")
+  messages       Message[]
+  reactions      Reaction[]
+  voiceSessions  VoiceSession[]
+  voiceNotes     VoiceNote[]
+}
+
+model QueueItem {
+  id          String   @id @default(cuid())
+  roomId      String
+  videoId     String
+  title       String
+  thumbnail   String
+  duration    Int // seconds
+  addedById   String
+  position    Int
+  playedAt    DateTime?
+  createdAt   DateTime @default(now())
+
+  room      Room  @relation("RoomQueue", fields: [roomId], references: [id], onDelete: Cascade)
+  roomAsCurrent Room[] @relation("CurrentSong")
+  skipVotes UserSkipVote[]
+
+  @@index([roomId, position])
+}
+
+model UserSkipVote {
+  id          String @id @default(cuid())
+  queueItemId String
+  userId      String
+  createdAt   DateTime @default(now())
+
+  queueItem QueueItem @relation(fields: [queueItemId], references: [id], onDelete: Cascade)
+
+  @@unique([queueItemId, userId])
+}
+
+// ---------------- Chat ----------------
+
+model Message {
+  id          String   @id @default(cuid())
+  coupleId    String
+  roomId      String?
+  senderId    String
+  content     String
+  gifUrl      String?
+  replyToId   String?
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  couple  Couple    @relation(fields: [coupleId], references: [id])
+  room    Room?     @relation(fields: [roomId], references: [id])
+  sender  User      @relation(fields: [senderId], references: [id])
+  replyTo Message?  @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies Message[] @relation("MessageReplies")
+
+  reactions     MessageReaction[]
+  readReceipts  ReadReceipt[]
+
+  @@index([coupleId, createdAt])
+}
+
+model MessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+}
+
+model ReadReceipt {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  readAt    DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+}
+
+// ---------------- Live Reactions (while listening) ----------------
+
+model Reaction {
+  id        String   @id @default(cuid())
+  roomId    String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ---------------- Voice Notes ----------------
+
+model VoiceNote {
+  id          String   @id @default(cuid())
+  roomId      String?
+  senderId    String
+  audioUrl    String
+  durationMs  Int
+  waveform    Json // array of floats representing amplitude samples
+  createdAt   DateTime @default(now())
+
+  room   Room? @relation(fields: [roomId], references: [id])
+  sender User  @relation(fields: [senderId], references: [id])
+}
+
+// ---------------- Voice Chat Sessions (LiveKit) ----------------
+
+model VoiceSession {
+  id         String    @id @default(cuid())
+  coupleId   String
+  roomId     String?
+  startedAt  DateTime  @default(now())
+  endedAt    DateTime?
+  livekitRoomName String
+
+  couple Couple @relation(fields: [coupleId], references: [id])
+  room   Room?  @relation(fields: [roomId], references: [id])
+
+  participants VoiceSessionParticipant[]
+}
+
+model VoiceSessionParticipant {
+  id             String    @id @default(cuid())
+  voiceSessionId String
+  userId         String
+  joinedAt       DateTime  @default(now())
+  leftAt         DateTime?
+  wasMuted       Boolean   @default(false)
+
+  voiceSession VoiceSession @relation(fields: [voiceSessionId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id])
+}
+
+// ---------------- Favorites ----------------
+
+model Favorite {
+  id         String   @id @default(cuid())
+  userId     String
+  coupleId   String
+  videoId    String
+  title      String
+  artist     String?
+  thumbnail  String
+  playCount  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  couple Couple @relation(fields: [coupleId], references: [id])
+
+  @@unique([userId, videoId])
+}
+
+model SharedFavorite {
+  id         String   @id @default(cuid())
+  coupleId   String
+  videoId    String
+  title      String
+  artist     String?
+  thumbnail  String
+  playCount  Int      @default(0)
+  favoritedAt DateTime @default(now())
+
+  couple Couple @relation(fields: [coupleId], references: [id])
+
+  @@unique([coupleId, videoId])
+}
+
+// ---------------- Memories ----------------
+
+model Memory {
+  id          String   @id @default(cuid())
+  coupleId    String
+  createdById String
+  videoId     String
+  songTitle   String
+  artist      String?
+  thumbnail   String
+  text        String
+  createdAt   DateTime @default(now())
+
+  couple    Couple @relation(fields: [coupleId], references: [id])
+  createdBy User   @relation("MemoryCreator", fields: [createdById], references: [id])
+
+  @@index([coupleId, videoId])
+}
+
+// ---------------- Playlists ----------------
+
+model Playlist {
+  id          String   @id @default(cuid())
+  coupleId    String
+  createdById String
+  name        String
+  description String?
+  coverImage  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  couple    Couple         @relation(fields: [coupleId], references: [id])
+  createdBy User           @relation("PlaylistCreator", fields: [createdById], references: [id])
+  songs     PlaylistSong[]
+}
+
+model PlaylistSong {
+  id         String   @id @default(cuid())
+  playlistId String
+  videoId    String
+  title      String
+  artist     String?
+  thumbnail  String
+  duration   Int
+  position   Int
+  addedAt    DateTime @default(now())
+
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+
+  @@index([playlistId, position])
+}
+
+// ---------------- Listening History / Analytics ----------------
+
+model ListeningHistory {
+  id         String   @id @default(cuid())
+  coupleId   String
+  userId     String
+  videoId    String
+  title      String
+  artist     String?
+  thumbnail  String
+  durationMs Int
+  playedAt   DateTime @default(now())
+  together   Boolean  @default(false) // both partners present in room
+
+  couple Couple @relation(fields: [coupleId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([coupleId, playedAt])
+}
+
+model Analytics {
+  id                  String   @id @default(cuid())
+  coupleId            String   @unique
+  totalSongsTogether  Int      @default(0)
+  totalMinutesTogether Int     @default(0)
+  currentStreakDays   Int      @default(0)
+  longestStreakDays   Int      @default(0)
+  longestSessionMins  Int      @default(0)
+  lastListenedAt      DateTime?
+  updatedAt           DateTime @updatedAt
+
+  couple Couple @relation(fields: [coupleId], references: [id])
+}
+
+// ---------------- Timeline ----------------
+
+model TimelineEvent {
+  id        String   @id @default(cuid())
+  coupleId  String
+  type      TimelineEventType
+  title     String
+  description String?
+  metadata  Json?
+  occurredAt DateTime @default(now())
+
+  couple Couple @relation(fields: [coupleId], references: [id])
+
+  @@index([coupleId, occurredAt])
+}
+
+enum TimelineEventType {
+  PAIRED
+  FIRST_SONG
+  FIRST_PLAYLIST
+  FIRST_VOICE_SESSION
+  ANNIVERSARY
+  MEMORY_ADDED
+  CUSTOM
+}
+
+// ---------------- Notifications ----------------
+
+model Notification {
+  id          String   @id @default(cuid())
+  coupleId    String
+  recipientId String
+  actorId     String?
+  type        NotificationType
+  message     String
+  metadata    Json?
+  read        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  couple    Couple @relation(fields: [coupleId], references: [id])
+  recipient User   @relation("NotificationRecipient", fields: [recipientId], references: [id])
+  actor     User?  @relation("NotificationActor", fields: [actorId], references: [id])
+
+  @@index([recipientId, read])
+}
+
+enum NotificationType {
+  PARTNER_JOINED_ROOM
+  PARTNER_FAVORITED
+  PARTNER_MESSAGE
+  PARTNER_VOICE_CHAT
+  PARTNER_PLAYLIST
+  PARTNER_ONLINE
+  SYSTEM
+}

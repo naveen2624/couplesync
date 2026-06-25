@@ -1,0 +1,14 @@
+{
+  "name": "CoupleSync",
+  "short_name": "CoupleSync",
+  "description": "Listen together, talk together, from anywhere.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#0A0814",
+  "theme_color": "#0A0814",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
